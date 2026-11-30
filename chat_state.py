@@ -4,7 +4,9 @@
 
 1. 正在回：桌面版視窗裡有沒有「停止回應」按鈕。用 Windows 的 UI Automation 讀視窗上的按鈕名稱
    （跟螢幕閱讀器讀的是同一份資料），不讀對話內容。視窗縮小時也讀得到，但只看得到目前打開的那個
-   聊天；你切到別的頁面時就看不到，這時靠第 2 點補上「回完了」。
+   聊天。回到一半你切到別的頁面（Code 分頁、別的聊天），按鈕跟著不見，這時不能當成回完了：
+   先記著它還在回，等第 2 點的快取寫進新的「回完了」時間再收掉。
+   視窗縮到最小時，讀到的按鈕會停在縮小前的樣子，所以快取寫了回完就以快取為準。
    需要 comtypes；沒裝就只用第 2 點。
 2. 回完了：桌面版把聊天清單快取在本機（IndexedDB，Snappy 壓縮的 V8 序列化資料），每個聊天有
    name（標題）、last_settled_at（最後一次回完的時間）、last_read_at（你最後看的時間）。
@@ -26,17 +28,21 @@ from typing import Optional
 POLL_SEC = 2.0
 DONE_SEC = 3 * 60        # 回完之後算「做完了」多久（跟 Code 對話一樣）
 RECENT_SEC = 15 * 60     # 只看最近這麼久有更新的快取檔
+AWAY_MAX = 30 * 60       # 切走之後最多記這麼久；快取一直沒寫回完就放掉
 
 # 「停止回應」按鈕在各語言介面的名稱
 STOP_NAMES = {"停止回應", "停止回应", "停止响应", "Stop response", "Stop generating", "応答を停止", "응답 중지"}
 # 聊天頂端標題按鈕的名稱是「<標題>，重新命名工作階段」
 _TITLE_BTN = re.compile(r"^(.+?)\s*(?:，|,)\s*(?:重新命名|重命名|rename)", re.I)
+# 新聊天還沒取名時的標題；回到一半會自動改成真的名字，那還是同一次回覆
+NEW_CHAT_NAMES = {"", "New chat", "新對話", "新对话", "新聊天", "新しいチャット", "새 채팅"}
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 enabled = True
 _lock = threading.Lock()
 _live: dict = {"title": None, "since": 0.0, "ok": False}   # title：正在回的聊天標題（None = 沒在回）
+_away: dict[str, float] = {}                                # 回到一半被你切走的聊天：標題 → 開始回的時間
 _convs: dict[str, dict] = {}                                # 對話 id → {name, settled, read}
 _seen_files: dict[str, float] = {}
 _thread: Optional[threading.Thread] = None
@@ -244,15 +250,54 @@ class _Uia:
         return names
 
 
-def streaming_title(names: list[str]) -> Optional[str]:
-    """按鈕名稱裡有「停止回應」就是正在回，回傳標題（看不出來就空字串）；沒在回就 None。"""
-    if not any(n in STOP_NAMES for n in names):
-        return None
+def page_title(names: list[str]) -> Optional[str]:
+    """畫面上打開的那頁（聊天或 Code 對話）的標題；看不出來就 None。"""
     for n in names:
         m = _TITLE_BTN.match(n)
         if m:
             return m.group(1).strip()
-    return ""
+    return None
+
+
+def streaming_title(names: list[str]) -> Optional[str]:
+    """按鈕名稱裡有「停止回應」就是正在回，回傳標題（看不出來就空字串）；沒在回就 None。"""
+    if not any(n in STOP_NAMES for n in names):
+        return None
+    return page_title(names) or ""
+
+
+def _finished(title: str, since: float, convs: dict) -> bool:
+    """快取裡這個聊天有沒有比 since 更新的「回完了」時間。"""
+    return any(v["name"] == title and v["settled"] > since for v in convs.values())
+
+
+def update_live(names: Optional[list[str]], now: float):
+    """依這一輪讀到的按鈕更新「正在回」。names 是 None 表示這輪讀不到視窗。呼叫端要拿著 _lock。"""
+    title = streaming_title(names) if names is not None else None
+    shown = page_title(names) if names is not None else None
+    old, since = _live["title"], _live["since"]
+    if old is not None and title != old:
+        renamed = title is not None and old in NEW_CHAT_NAMES
+        # 停止按鈕不見、而且畫面還停在同一個聊天 = 真的回完了；其他情況是你切走了
+        done_here = title is None and shown == old and old != ""
+        if not renamed and not done_here and old:
+            _away[old] = since
+        if renamed:
+            title_since = since
+        else:
+            title_since = now
+    else:
+        title_since = since if old is not None else now
+    if title is None:
+        _live.update(title=None, since=0.0)
+    else:
+        _live.update(title=title, since=title_since)
+        _away.pop(title, None)  # 切回來它還在回：交給 _live
+    if shown is not None and title is None and shown in _away:
+        del _away[shown]  # 切回那個聊天，已經沒在回了
+    for t, s in list(_away.items()):
+        if now - s > AWAY_MAX or _finished(t, s, _convs):
+            del _away[t]
 
 
 def _desktop_window() -> int:
@@ -268,30 +313,25 @@ def _run():
     while True:
         now = time.time()
         if enabled:
-            title = None
+            names = None
             if not uia_failed:
                 try:
                     if uia is None:
                         uia = _Uia()
                     hwnd = _desktop_window()
                     if hwnd:
-                        title = streaming_title(uia.button_names(hwnd))
+                        names = uia.button_names(hwnd)
                 except ImportError:
                     uia_failed = True  # 沒裝 comtypes：只用快取
                 except Exception:
                     uia = None  # 桌面版重開之類的，下一輪重建
-            with _lock:
-                if title is None:
-                    _live.update(title=None, since=0.0)
-                elif _live["title"] is None:
-                    _live.update(title=title, since=now)
-                else:  # 新聊天回到一半會從「New chat」自動改名，還是同一次回覆
-                    _live["title"] = title
-                _live["ok"] = True
             try:
                 _scan_cache(now)
             except Exception:
                 pass
+            with _lock:
+                update_live(names, now)  # 讀不到視窗時，正在回的那個也交給快取判斷
+                _live["ok"] = True
         time.sleep(POLL_SEC)
 
 
@@ -312,15 +352,20 @@ def sessions(now: Optional[float] = None) -> list[dict]:
     with _lock:
         live_title, live_since = _live["title"], _live["since"]
         convs = dict(_convs)
-    if live_title is not None:
+        working = {t: s for t, s in _away.items() if not _finished(t, s, convs) and now - s <= AWAY_MAX}
+    # 視窗縮小時按鈕會凍在縮小前的樣子（還看得到「停止回應」），但快取會在回完後一兩秒內寫入：
+    # 快取說它在開始回之後已經回完了，就以快取為準
+    if live_title is not None and not (live_title and _finished(live_title, live_since, convs)):
+        working[live_title] = live_since
+    for title, since in working.items():
         uid = next((k for k, v in sorted(convs.items(), key=lambda kv: -kv[1]["settled"])
-                    if live_title and v["name"] == live_title), "")
-        out.append({"kind": "working", "name": live_title, "since": live_since, "id": uid, "unread": False})
+                    if title and v["name"] == title), "")
+        out.append({"kind": "working", "name": title, "since": since, "id": uid, "unread": False})
     for uid, v in convs.items():
         age = now - v["settled"]
         if age < 0 or age > DONE_SEC:
             continue
-        if live_title is not None and v["name"] == live_title:
+        if v["name"] in working:
             continue  # 同一個聊天又在回了
         unread = v["read"] is None or v["read"] < v["settled"] - 1
         out.append({"kind": "done", "name": v["name"], "since": v["settled"], "id": uid, "unread": unread})

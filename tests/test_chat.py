@@ -100,6 +100,51 @@ check(w.entry == "claude-chat" and w.link == "chat:" + A, "State for a chat link
 d = next(s for s in states if s.kind == "done")
 check(d.key == "chat:Router notes" and d.unread, "done chat State")
 check(w.key == "chat:800字故事寫作", "working and done share a key per chat")
+
+# --- 回到一半切走 ---
+def step(names, t):
+    with ch._lock:
+        ch.update_live(names, t)
+    return {s["name"]: s["kind"] for s in ch.sessions(t)}
+
+
+CHAT = ["停止回應", "長篇故事，重新命名工作階段"]
+ch._convs.clear()
+ch._convs[A] = {"name": "長篇故事", "settled": NOW - 900, "read": NOW - 900}  # 上一次回完是很久以前
+ch._live.update(title=None, since=0.0)
+ch._away.clear()
+check(step(CHAT, NOW) == {"長篇故事": "working"}, "replying")
+check(step(["停止", "Skills 製作，重新命名工作階段"], NOW + 2) == {"長篇故事": "working"},
+      "switched to the Code tab: still replying")
+check(step(None, NOW + 4) == {"長篇故事": "working"}, "window not readable: still replying")
+ch._convs[A] = {"name": "長篇故事", "settled": NOW + 30, "read": NOW + 1}
+check(step(["Skills 製作，重新命名工作階段"], NOW + 32) == {"長篇故事": "done"}, "cache says it finished: done")
+check(not ch._away, "finished chat is forgotten")
+
+ch._convs[A] = {"name": "長篇故事", "settled": NOW - 900, "read": NOW - 900}
+step(CHAT, NOW)
+step(["傳送訊息", "長篇故事，重新命名工作階段"], NOW + 2)
+check(not ch._away and ch._live["title"] is None, "stop button gone on the same chat: finished there")
+
+step(CHAT, NOW)
+step(["別的聊天，重新命名工作階段"], NOW + 2)
+check(step(["傳送訊息", "長篇故事，重新命名工作階段"], NOW + 4) == {}, "came back and it's not replying: not working")
+
+step(["停止回應", "New chat，重新命名工作階段"], NOW)
+step(["停止回應", "取名後，重新命名工作階段"], NOW + 3)
+check(not ch._away and ch._live["since"] == NOW, "new chat renamed mid-reply is the same reply")
+
+step(CHAT, NOW)
+step(["Skills 製作，重新命名工作階段"], NOW + 2)
+check(step([], NOW + ch.AWAY_MAX + 10) == {}, "never finished in the cache: given up after a while")
+
+ch._away.clear()
+ch._convs[A] = {"name": "長篇故事", "settled": NOW - 900, "read": NOW - 900}
+step(CHAT, NOW)
+check(step(CHAT, NOW + 20) == {"長篇故事": "working"}, "minimized: frozen stop button, still replying")
+ch._convs[A] = {"name": "長篇故事", "settled": NOW + 40, "read": NOW + 40}
+check(step(CHAT, NOW + 42) == {"長篇故事": "done"}, "minimized: cache says finished, frozen button ignored")
+
 ch.enabled = False
 check(ch.sessions(NOW) == [], "turned off: nothing")
 
