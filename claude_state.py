@@ -366,6 +366,239 @@ def _force_foreground(hwnd: int):
             u.AttachThreadInput(me, fg_thread, False)
 
 
+BROWSER_EXES = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe",
+                "vivaldi.exe", "arc.exe", "zen.exe", "librewolf.exe", "waterfox.exe"}
+
+
+def default_browser() -> tuple:
+    """預設瀏覽器的 (exe 路徑, 是不是 Chromium 系)。不是認得的瀏覽器就退回 Edge（Windows 一定有）。"""
+    import shlex
+    import winreg
+    exe = ""
+    base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https"
+    # 新版 Windows 11 把真正的預設記在 UserChoiceLatest\ProgId；舊的 UserChoice 可能還留著 Edge
+    for sub in (r"\UserChoiceLatest\ProgId", r"\UserChoiceLatest", r"\UserChoice"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base + sub) as k:
+                prog = winreg.QueryValueEx(k, "ProgId")[0]
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, prog + r"\shell\open\command") as k:
+                cmd = winreg.QueryValueEx(k, "")[0]
+            exe = shlex.split(cmd, posix=False)[0].strip('"')
+        except (OSError, IndexError, ValueError):
+            continue
+        if exe:
+            break
+    if os.path.basename(exe).lower() not in BROWSER_EXES or not os.path.isfile(exe):
+        exe = ""
+        for key in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(key, r"Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe") as k:
+                    exe = winreg.QueryValueEx(k, "")[0]
+                    break
+            except OSError:
+                pass
+        exe = exe or r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+    name = os.path.basename(exe).lower()
+    return exe, name not in ("firefox.exe", "librewolf.exe", "waterfox.exe", "zen.exe")
+
+
+def windows_of(exe_name: str) -> set:
+    """某個程式（exe 檔名）現在所有看得到的主視窗。"""
+    import ctypes.wintypes as wt
+
+    u, k = _user32(), _kernel32()
+    want = exe_name.lower()
+    out = set()
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def each(h, _):
+        if not u.IsWindowVisible(h) or u.GetWindow(h, 4):
+            return True
+        pid = wt.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        proc = k.OpenProcess(0x1000, False, pid.value)
+        if not proc:
+            return True
+        buf, size = ctypes.create_unicode_buffer(520), wt.DWORD(520)
+        ok = k.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size))
+        k.CloseHandle(proc)
+        if ok and os.path.basename(buf.value).lower() == want:
+            out.add(int(h))
+        return True
+
+    try:
+        u.EnumWindows(each, 0)
+    except Exception:
+        pass
+    return out
+
+
+def open_video_windows(urls: list, done) -> None:
+    """每個網址開一個「專用」瀏覽器視窗（Chromium 用 --app，Firefox 用 --new-window），
+    在背景找出新冒出來的視窗，交給 done(hwnds)。專用視窗裡只有影片，之後關掉不會關到你別的分頁。"""
+    import subprocess
+    import threading
+
+    def work():
+        exe, chromium = default_browser()
+        name = os.path.basename(exe).lower()
+        got: list = []  # 照開的順序：第一個放左邊
+        # 一個一個開：等前一個視窗出現才開下一個。一次全丟的話，瀏覽器還沒開好時會吞掉後面的
+        for u in urls:
+            before = windows_of(name)
+            args = [exe, f"--app={u}"] if chromium else [exe, "--new-window", u]
+            try:
+                subprocess.Popen(args, creationflags=0x08000000)  # CREATE_NO_WINDOW
+            except OSError:
+                continue
+            for _ in range(40):  # 最多等 10 秒
+                time.sleep(0.25)
+                new = windows_of(name) - before - set(got)
+                if new:
+                    got += sorted(new)
+                    break
+        time.sleep(0.4)  # 剛出現的視窗還在初始化，太早設位置會被瀏覽器自己蓋回去
+        tile_windows(got)
+        # 這時前景是 Claude，Windows 不讓新開的視窗自己跳到前面（只會在工作列閃），所以拉一次。
+        # 剛出現的視窗可能還在初始化，隔一下再拉一次比較穩
+        for _ in range(2):
+            for h in got:
+                focus_window(h)
+            time.sleep(0.6)
+        done(list(got))
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+CLAUDE_FRONT_EXES = {"claude.exe", "code.exe", "code - insiders.exe", "cursor.exe", "windsurf.exe",
+                     "windowsterminal.exe", "openconsole.exe", "conhost.exe", "cmd.exe", "powershell.exe",
+                     "pwsh.exe", "wezterm-gui.exe", "alacritty.exe", "mintty.exe", "tabby.exe", "hyper.exe"}
+
+
+def foreground_exe() -> str:
+    """目前前景視窗是哪個程式（exe 檔名，小寫）。查不到回空字串。"""
+    import ctypes.wintypes as wt
+
+    try:
+        u, k = _user32(), _kernel32()
+        pid = wt.DWORD()
+        u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
+        proc = k.OpenProcess(0x1000, False, pid.value)
+        if not proc:
+            return ""
+        buf, size = ctypes.create_unicode_buffer(520), wt.DWORD(520)
+        ok = k.QueryFullProcessImageNameW(proc, 0, buf, ctypes.byref(size))
+        k.CloseHandle(proc)
+        return os.path.basename(buf.value).lower() if ok else ""
+    except Exception:
+        return ""
+
+
+def claude_in_front() -> bool:
+    """前景是不是 Claude 桌面版、VS Code 系編輯器或終端機——也就是你剛在跟 Claude 講話。
+    背景排程、/loop、side session 自己開始做事時，你通常在做別的事，前景不會是這些。"""
+    return foreground_exe() in CLAUDE_FRONT_EXES
+
+
+def tile_layout(n: int, left: int, top: int, right: int, bottom: int) -> list:
+    """n 個視窗在 (left, top, right, bottom) 裡怎麼排，回 [(x, y, w, h), ...]。
+    1 個：整塊。2 個以上分左右兩欄，左欄 n//2 個、右欄其餘，各欄上下平分：
+    2 = 左一右一、3 = 左一右二、4 = 左二右二、5 = 左二右三。"""
+    if n <= 0:
+        return []
+    w, h = right - left, bottom - top
+    if n == 1:
+        return [(left, top, w, h)]
+    out = []
+    for col, count in enumerate((n // 2, n - n // 2)):
+        x0 = left + w * col // 2
+        x1 = left + w * (col + 1) // 2
+        for i in range(count):
+            y0 = top + h * i // count
+            y1 = top + h * (i + 1) // count
+            out.append((x0, y0, x1 - x0, y1 - y0))
+    return out
+
+
+def tile_windows(hwnds: list):
+    """把影片視窗排在同一個螢幕（第一個視窗所在的那個）的工作區裡，不疊在一起。"""
+    import ctypes.wintypes as wt
+
+    hwnds = [h for h in hwnds if window_alive(h)]
+    if len(hwnds) < 2:
+        return
+    u = _user32()
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wt.DWORD), ("rcMonitor", wt.RECT), ("rcWork", wt.RECT), ("dwFlags", wt.DWORD)]
+
+    try:
+        mon = u.MonitorFromWindow(wt.HWND(hwnds[0]), 2)  # MONITOR_DEFAULTTONEAREST
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        u.GetMonitorInfoW(mon, ctypes.byref(mi))
+        r = mi.rcWork
+        slots = tile_layout(len(hwnds), r.left, r.top, r.right, r.bottom)
+        try:
+            dwm = ctypes.WinDLL("dwmapi")
+        except OSError:
+            dwm = None
+        for h, (x, y, w, hh) in zip(hwnds, slots):
+            if u.IsZoomed(h) or u.IsIconic(h):
+                u.ShowWindow(h, 9)  # SW_RESTORE：最大化的視窗設不了位置
+            u.SetWindowPos(h, 0, x, y, w, hh, 0x0004 | 0x0010)  # SWP_NOZORDER | SWP_NOACTIVATE
+            # Windows 10/11 的視窗外圍有一圈看不見的邊框（約 7px），不補的話視窗之間會有縫
+            if dwm:
+                outer, frame = wt.RECT(), wt.RECT()
+                u.GetWindowRect(h, ctypes.byref(outer))
+                if dwm.DwmGetWindowAttribute(h, 9, ctypes.byref(frame), ctypes.sizeof(frame)) == 0:  # EXTENDED_FRAME_BOUNDS
+                    dl, dt = frame.left - outer.left, frame.top - outer.top
+                    dr, db = outer.right - frame.right, outer.bottom - frame.bottom
+                    u.SetWindowPos(h, 0, x - dl, y - dt, w + dl + dr, hh + dt + db, 0x0004 | 0x0010)
+    except Exception:
+        pass
+
+
+def window_pid(hwnd: int) -> int:
+    import ctypes.wintypes as wt
+    try:
+        pid = wt.DWORD()
+        _user32().GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return int(pid.value)
+    except Exception:
+        return 0
+
+
+def window_alive(hwnd: int) -> bool:
+    try:
+        return bool(_user32().IsWindow(hwnd))
+    except Exception:
+        return False
+
+
+def close_window(hwnd: int):
+    try:
+        _user32().PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE：跟按右上角 X 一樣
+    except Exception:
+        pass
+
+
+def focus_window(hwnd: int):
+    """把影片視窗拉到最前面。光靠 AttachThreadInput 有時還是只在工作列閃：
+    先「按一下 Alt」（Windows 認為使用者剛有輸入，就放行前景切換），再暫時設成最上層又取消，確保蓋過 Claude。"""
+    try:
+        u = _user32()
+        u.keybd_event(0x12, 0, 0, 0)        # VK_MENU 按下
+        u.keybd_event(0x12, 0, 0x0002, 0)   # 放開
+        u.ShowWindow(hwnd, 9 if u.IsIconic(hwnd) else 5)  # SW_RESTORE / SW_SHOW
+        flags = 0x0001 | 0x0002 | 0x0040    # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+        u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, flags)  # HWND_TOPMOST
+        u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, flags)  # HWND_NOTOPMOST：之後別的視窗還是能蓋上來
+        _force_foreground(hwnd)
+    except Exception:
+        pass
+
+
 def _open_vscode_session(sid: str):
     try:
         os.startfile(f"vscode://anthropic.claude-code/open?session={sid}")

@@ -1519,6 +1519,10 @@ class PetWindow(FloatWindow):
         self._music_for = None
         self.on_alert = None           # Claude 需要你時通知外面（例如發 Windows 通知）
         self._work_start: dict = {}    # 每個對話這次從什麼時候開始工作
+        self.on_work_start = None      # 有對話開始做事時通知外面（自動開影片）
+        self.on_work_end = None        # 有對話做完／出錯時通知外面；回 True 表示已經切過去了
+        self._running: set = set()     # 這一段還沒結束的對話（中途停下來等你允許也算還在做）
+        self._polled = False           # 第一輪只記錄，不算「開始」（程式開之前就在做的不跳影片）
         self._told: set = set()        # 已經講過的事件，不重講
         self.last_links: list = []     # describe() 每一行對應的對話（點了可以跳過去）
         self.auto_jump = bool(st.get("auto_jump", False))  # 做完或需要回覆時自動切回那個對話
@@ -1799,19 +1803,48 @@ class PetWindow(FloatWindow):
         self.state = new
         if new.kind != old.kind:
             self._f = 0
-        news = self._news(claude_state.last_sessions)
+        sessions = claude_state.last_sessions
+        started, ended = self._run_events(sessions)
+        jumped = set()
+        if started and self.on_work_start:
+            self.on_work_start()
+        for s in ended:
+            if self.on_work_end and self.on_work_end(s, bool(self._running)):
+                jumped.add(s.key)
+        news = self._news(sessions)
         if news:
             text = self._say_one(news)
             self.say(text, PET_WAITING_MS if news.kind == "waiting" else PET_NEWS_MS, [news.link])
             if self.on_alert:
                 self.on_alert(text)
-            if self.auto_jump and news.kind in ("waiting", "done") and news.link:
+            if self.auto_jump and news.kind in ("waiting", "done") and news.link and news.key not in jumped:
                 # 做完或需要回覆：直接切回那個對話。沒人點，Windows 不讓對方自己跳到前面，所以另外拉一次
                 if claude_state.open_session(news.link):
                     vscode = news.link.startswith("vscode:")
                     claude_state.bring_forward("vscode" if vscode else "desktop", news.cwd,
                                                delay=claude_state.VSCODE_OPEN_DELAY + 1.5 if vscode else 1.5)
         self._poll = self.root.after(PET_POLL_MS, self.poll)
+
+    def _run_events(self, sessions) -> tuple:
+        """這一輪：有沒有對話「開始一段工作」，以及哪些對話「這一段結束了」（做完或出錯）。
+
+        一段 = 開始做事 → 做完。中途停下來等你允許再繼續，還是同一段，不算開始也不算結束。
+        第一輪只記錄現況：程式開之前就在做的，不算「開始」。
+        """
+        started, ended, seen = False, [], set()
+        for s in sessions:
+            seen.add(s.key)
+            if s.kind == "working":
+                if s.key not in self._running:
+                    self._running.add(s.key)
+                    started = started or self._polled
+            elif s.kind in ("done", "error", "idle") and s.key in self._running:
+                self._running.discard(s.key)
+                if s.kind != "idle":
+                    ended.append(s)
+        self._running &= seen  # 對話不見了（關掉、太久沒動）
+        self._polled = True
+        return started, ended
 
     def _news(self, sessions):
         """這一輪有沒有值得冒出來講的事；一件事只講一次。
@@ -2072,6 +2105,13 @@ class App:
         self.mini = MiniWindow(self.root, self.dpi, self.expand)
         self.pet = PetWindow(self.root, self.dpi, self.mini)
         self.pet.on_alert = self._alert
+        self.pet.on_work_start = self.auto_open_videos
+        self.pet.on_work_end = self.on_work_end
+        self._video_hwnds: list = []   # 自動開的影片視窗，做完時關掉
+        self._video_pids: dict = {}    # 視窗 → 程式 ID：關之前核對，Windows 會重複使用視窗編號
+        self._load_videos()            # 程式重開前開的影片，重開後也要能關
+        self._video_opening = False    # 正在背景開視窗、找視窗
+        self._video_cancel = False     # 還在開的時候 Claude 就做完了：找到後馬上關
         self.pet.open_folder = self.open_pet_folder
         self._watch_until = 0.0
         self.icon = None
@@ -2228,7 +2268,19 @@ class App:
     def video_items(self) -> list:
         """「看短影片」子選單：常見的影音網站，加上你自己加的（存在設定檔裡）。"""
         mine = [tuple(x) for x in load_state().get("video_links", []) if isinstance(x, list) and len(x) == 2]
-        items = [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in VIDEO_SITES]
+        auto = self.auto_videos()
+
+        def picks():  # 函式：每勾一個，選單重新產生，勾勾馬上更新、選單不關
+            now = self.auto_videos()
+            out = [{"label": name, "checked": url in now, "keep": True,
+                    "command": lambda u=url: self.toggle_auto_video(u)} for name, url in list(VIDEO_SITES) + mine]
+            if now:
+                out += ["-", {"label": t("videos.auto_none"), "keep": True, "command": self.clear_auto_videos}]
+            return out
+
+        count = (f" ({len(auto)})" if i18n.lang() == "en" else f"（{len(auto)}）") if auto else ""
+        items = [{"label": t("videos.auto") + count, "submenu": picks}, "-"]
+        items += [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in VIDEO_SITES]
         if mine:
             items.append("-")
             items += [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in mine]
@@ -2253,17 +2305,119 @@ class App:
 
     def remove_video_link(self, name: str, url: str):
         links = [x for x in load_state().get("video_links", []) if x != [name, url]]
-        save_state(video_links=links)
+        auto = [u for u in self.auto_videos() if u != url or any(x[1] == url for x in links)]
+        save_state(video_links=links, auto_videos=auto)
 
-    def open_videos(self, url: str):
-        """用預設瀏覽器打開短影片。接下來兩小時內 Claude 一需要你，就發 Windows 通知叫你回來。
+    # 自動打開：Claude 一開始做事就把勾選的網站都打開（可以複選），做完自己關掉
+    @staticmethod
+    def auto_videos() -> list:
+        return [u for u in load_state().get("auto_videos", []) if isinstance(u, str) and u]
 
-        看影片多半是全螢幕，寵物和卡片都會讓開，對話框看不到，所以改用系統通知。
+    def toggle_auto_video(self, url: str):
+        auto = self.auto_videos()
+        auto = [u for u in auto if u != url] if url in auto else auto + [url]
+        save_state(auto_videos=auto)
+        names = dict((u, n) for n, u in list(VIDEO_SITES) + [tuple(x) for x in load_state().get("video_links", [])
+                                                              if isinstance(x, list) and len(x) == 2])
+        if url in auto and "://" in url:
+            # 剛勾上：先用之後自動開的那種視窗（同一個瀏覽器、同一份登入）打開，讓你先登入。
+            # 不然等 Claude 開始做事才發現要登入，還沒登完 Claude 就做完、視窗被關掉了。
+            # 這個視窗不記錄、不會被自動關，登好自己關掉就行
+            claude_state.open_video_windows([url], lambda _h: None)
+            self.pet.say(t("videos.login", name=names.get(url, url)), PET_BUBBLE_MS * 2)
+        elif auto:
+            self.pet.say(t("videos.auto_on", names=(", " if i18n.lang() == "en" else "、").join(names.get(u, u) for u in auto)), PET_BUBBLE_MS)
+        else:
+            self.pet.say(t("videos.auto_off"), PET_BUBBLE_MS)
+
+    def clear_auto_videos(self):
+        save_state(auto_videos=[])
+        self.pet.say(t("videos.auto_off"), PET_BUBBLE_MS)
+
+    def auto_open_videos(self):
+        """Claude 一開始做事：把勾選的網站各開一個專用視窗（做完會自己關掉）。
+
+        上一次開的還開著就拉回前面，不重複開。spotify: 這種 app 連結照常打開，但沒辦法幫你關。
         """
-        import webbrowser
-        webbrowser.open(url)
+        auto = self.auto_videos()
+        if not auto:
+            return
+        # 只有你剛在跟 Claude 講話（前景是 Claude／編輯器／終端機）才開；
+        # 背景排程、/loop、side session 自己開始做事時不跳出來打擾你
+        if not claude_state.claude_in_front():
+            return
+        alive = [h for h in self._video_hwnds if self._video_alive(h)]
+        self._video_hwnds = alive
+        if alive or self._video_opening:
+            if alive:
+                claude_state.focus_window(alive[0])
+            self._watch_until = time.time() + WATCH_SEC
+            return
+        web = [u for u in auto if "://" in u]
+        for u in auto:
+            if "://" not in u:
+                try:
+                    os.startfile(u)
+                except OSError:
+                    pass
+        if web:
+            self._video_opening = True
+            self._video_cancel = False
+
+            def opened(hwnds):  # 背景執行緒：只設值，不碰 tk
+                self._set_videos(hwnds)
+                self._video_opening = False
+                if self._video_cancel:  # 視窗還沒找到 Claude 就做完了
+                    self._close_videos()
+
+            claude_state.open_video_windows(web, opened)
         self._watch_until = time.time() + WATCH_SEC
-        self.pet.say(t("pet.say.videos"), PET_BUBBLE_MS)
+        self.pet.say(t("pet.say.videos_auto"), PET_BUBBLE_MS)
+
+    def _set_videos(self, hwnds):
+        """記下自動開的影片視窗，也存進設定檔：程式重開（或我被重開）之後做完還是關得掉。"""
+        self._video_pids = {h: claude_state.window_pid(h) for h in hwnds}
+        self._video_hwnds = list(hwnds)
+        save_state(video_windows=[[h, p] for h, p in self._video_pids.items()])
+
+    def _load_videos(self):
+        saved = load_state().get("video_windows", [])
+        pairs = [(int(x[0]), int(x[1])) for x in saved if isinstance(x, list) and len(x) == 2]
+        self._video_pids = dict(pairs)
+        self._video_hwnds = [h for h, _ in pairs if self._video_alive(h)]
+
+    def _video_alive(self, h) -> bool:
+        """還開著，而且還是當初那個程式的視窗（編號被別的視窗拿去用就不算，免得關錯）。"""
+        if not claude_state.window_alive(h):
+            return False
+        want = self._video_pids.get(h)
+        return want is None or claude_state.window_pid(h) == want
+
+    def _close_videos(self) -> bool:
+        """關掉自動開的影片視窗。有關到東西（或還在開）回 True。"""
+        hwnds = self._video_hwnds
+        alive = [h for h in hwnds if self._video_alive(h)]
+        if hwnds:
+            self._set_videos([])
+        for h in alive:
+            claude_state.close_window(h)
+        if self._video_opening:
+            self._video_cancel = True
+            return True
+        return bool(alive)
+
+    def on_work_end(self, s, others_running: bool) -> bool:
+        """有對話做完或出錯：自動開的影片在播的話，關掉影片，切到「做完的那個」對話。
+        同時好幾個在跑也是切到剛做完的那個。回 True 表示已經切過去（寵物就不用再切一次）。"""
+        if not self._close_videos():
+            return False
+        self._watch_until = 0.0
+        if s.link and claude_state.open_session(s.link):
+            vscode = s.link.startswith("vscode:")
+            claude_state.bring_forward("vscode" if vscode else "desktop", s.cwd,
+                                       delay=claude_state.VSCODE_OPEN_DELAY + 1.5 if vscode else 1.5)
+            return True
+        return False
 
     def _alert(self, text: str):
         if time.time() < self._watch_until or self.pet._suspended:

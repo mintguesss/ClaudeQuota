@@ -3,6 +3,7 @@
 選單項目用 dict 描述，每次打開都重新產生（勾選狀態才會是最新的）：
     {"label": "顯示寵物", "command": fn, "checked": True}        有勾勾的開關
     {"label": "史萊姆", "command": fn, "checked": True, "radio": True}   單選
+    {"label": "YouTube", "command": fn, "checked": True, "keep": True}  複選：點了選單不關
     {"label": "角色", "submenu": [...] 或 回傳清單的函式}          子選單
     {"label": "...", "enabled": False}                             灰掉
     "-"                                                            分隔線
@@ -195,6 +196,7 @@ class FancyMenu:
         self.title = title
         self.child: FancyMenu | None = None
         self.child_row: int | None = None
+        self.source = None    # 子選單是函式時記著，複選後可以重新產生項目
         self._armed = False   # 叫出選單的那一下放開之後，才開始認「點了外面」
         self.hot: int | None = None
         self._job = None
@@ -414,6 +416,7 @@ class FancyMenu:
         self.child = FancyMenu(self.root, self.k, sub, self.x + self.w + round(2 * self.k),
                                self.y + round(a - PAD * self.k), parent=self,
                                align_bottom=self.y + round(b + PAD * self.k), avoid=self.avoid)
+        self.child.source = it["submenu"] if callable(it["submenu"]) else None
         self._paint()
 
     def _click(self, e):
@@ -427,9 +430,32 @@ class FancyMenu:
             self._cancel()
             self._open_child(row)
             return
+        if it.get("keep"):  # 複選用：點了只切換勾勾，選單不關，可以一次勾好幾個
+            if it.get("command"):
+                it["command"]()
+            m = self
+            while m:
+                m._refresh()
+                m = m.parent
+            return
         self.close_all()
         if it.get("command"):
             self.root.after(0, it["command"])
+
+    def _refresh(self):
+        """重新產生項目（子選單是函式時）並重畫，勾選狀態和標題上的數字才會是最新的。"""
+        if not callable(self.source):
+            return
+        try:
+            self.items = [i for i in self.source() if i]
+        except Exception:
+            return
+        self._layout()
+        try:
+            self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.y}")
+        except tk.TclError:
+            return
+        self._paint()
 
     # ── 關閉 ──
     def _windows(self):

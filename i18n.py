@@ -57,6 +57,15 @@ STRINGS: dict[str, dict[str, str]] = {
     "pet.character.bear": {"zh": "小熊", "en": "Bear"},
     "pet.music": {"zh": "跳舞時播音樂", "en": "Play music while dancing"},
     "menu.videos": {"zh": "等 Claude 時看短影片", "en": "Watch videos while Claude works"},
+    "videos.auto": {"zh": "Claude 開始做事時自動打開（可複選）", "en": "Open automatically when Claude starts working (pick any)"},
+    "videos.auto_none": {"zh": "全部取消", "en": "Clear all"},
+    "videos.auto_on": {"zh": "好！之後 Claude 一開始做事，我就幫你打開：{names}。做完會自己關掉，切回做完的那個對話",
+                       "en": "Got it! When Claude starts working I'll open: {names}. They close by themselves when it's done, and I'll jump to the finished session"},
+    "videos.login": {"zh": "幫你打開 {name} 了！要登入的話先在這個視窗登入（會記住），好了直接關掉。之後 Claude 一做事就會自動開",
+                     "en": "Opened {name}! If it needs a sign-in, sign in in this window now (it's remembered), then close it. From now on it opens when Claude starts working"},
+    "pet.say.videos_auto": {"zh": "Claude 開始做事了，去看吧！做完我會關掉影片叫你回來",
+                            "en": "Claude's on it. Enjoy! I'll close the video and bring you back when it's done"},
+    "videos.auto_off": {"zh": "不自動打開影片了，要看還是可以從選單點", "en": "No more auto-opening. You can still open one from the menu"},
     "videos.add": {"zh": "新增常用網站或 app…", "en": "Add a site or app…"},
     "videos.remove": {"zh": "移除我加的", "en": "Remove one I added"},
     "videos.add_title": {"zh": "新增常用網站或 app", "en": "Add a site or app"},
@@ -292,7 +301,8 @@ STRINGS: dict[str, dict[str, str]] = {
             "• 桌面寵物：見下一節\n"
             "• 外觀與語言：圖示樣式、語言，以及「移回畫面內」（卡片跑到螢幕外找不到時用）\n"
             "• 等 Claude 時看短影片：打開 YouTube Shorts、Instagram Reels 或 YouTube；"
-            "之後兩小時內 Claude 需要你，會發 Windows 通知叫你回來\n"
+            "之後兩小時內 Claude 需要你，會發 Windows 通知叫你回來。"
+            "也可以在「Claude 開始做事時自動打開」勾選網站（可複選），Claude 一開始做事就各開一個視窗並排好，做完自己關掉並切回做完的那個對話。勾選時會先打開一次讓你登入\n"
             "• 進階設定：\n"
             "  – 重置後自動起算：視窗結束後自動開下一個（每次花不到 1%，預設關閉）\n"
             "  – 自動換發過期 token：token 過期時自己換新的，預設開啟"
@@ -348,7 +358,9 @@ STRINGS: dict[str, dict[str, str]] = {
             "• Desktop pet: see the next section\n"
             "• Look & language: icon style, language, and Move back on screen (if the card ended up off-screen)\n"
             "• Watch videos while Claude works: opens YouTube Shorts, Instagram Reels or YouTube; for the next "
-            "two hours you get a Windows notification when Claude needs you\n"
+            "two hours you get a Windows notification when Claude needs you. Tick sites under \"Open automatically\" "
+            "(any number) and they open side by side as soon as Claude starts working, then close themselves and jump to the finished session when it's done. "
+            "Ticking one opens it once so you can sign in first\n"
             "• Advanced:\n"
             "  – Auto-start after reset: start the next window automatically (under 1% each time, off by default)\n"
             "  – Refresh expired token: renew an expired token itself, on by default "

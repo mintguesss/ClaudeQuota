@@ -280,5 +280,113 @@ else:
     else:
         check(True, "every character draws every state")
 
+print("\n-- auto-open videos --")
+check(cs.tile_layout(1, 0, 0, 1000, 800) == [(0, 0, 1000, 800)], "layout: one window fills the screen")
+check(cs.tile_layout(2, 0, 0, 1000, 800) == [(0, 0, 500, 800), (500, 0, 500, 800)], "layout: two = left + right")
+check(cs.tile_layout(3, 0, 0, 1000, 800) == [(0, 0, 500, 800), (500, 0, 500, 400), (500, 400, 500, 400)],
+      "layout: three = one left, two stacked on the right")
+check(len(cs.tile_layout(5, 0, 0, 1000, 800)) == 5 and cs.tile_layout(5, 0, 0, 1000, 800)[2][0] == 500,
+      "layout: five = two left, three right")
+try:
+    import widget  # noqa: E402
+except Exception as e:  # 沒有 tkinter／pystray 的環境
+    print("skip  work start/end events:", e)
+else:
+    class S:
+        def __init__(self, key, kind):
+            self.key, self.kind = key, kind
+
+    p = widget.PetWindow.__new__(widget.PetWindow)
+    p._running, p._polled = set(), False
+    check(p._run_events([S("old", "working")]) == (False, []), "work already running when the app opened isn't a start")
+    st, en = p._run_events([S("old", "working"), S("a", "working")])
+    check(st and not en, "a new session starting work is a start (right away, no wait)")
+    st, en = p._run_events([S("old", "working"), S("a", "waiting")])
+    check(not st and not en, "stopping to wait for permission is neither start nor end")
+    st, en = p._run_events([S("old", "working"), S("a", "working")])
+    check(not st and not en, "resuming after permission isn't a new start")
+    st, en = p._run_events([S("old", "working"), S("a", "done")])
+    check(not st and [x.key for x in en] == ["a"] and p._running == {"old"},
+          "with two running, the one that finished is reported and the other is still running")
+    st, en = p._run_events([S("old", "error"), S("a", "done")])
+    check([x.key for x in en] == ["old"], "an error ends a stretch too; an already-reported done isn't repeated")
+    st, en = p._run_events([S("a", "working")])
+    check(st, "next stretch after done is a start again")
+    st, en = p._run_events([])
+    check(not en and not p._running, "a session that disappears is dropped without an end event")
+
+    # App 端：沒有自動開的影片就不插手（交給原本的「自動切回」設定）；有就關掉並切過去
+    app = widget.App.__new__(widget.App)
+    app._video_hwnds, app._video_opening, app._video_cancel, app._watch_until = [], False, False, 0
+    app._video_pids = {}
+    saved_state = {}
+    real_save, real_load = widget.save_state, widget.load_state
+    widget.save_state = saved_state.update  # 不要動到真的設定檔
+    widget.load_state = lambda: dict(saved_state)
+    check(app.on_work_end(type("X", (), {"link": "", "cwd": ""})(), False) is False,
+          "no auto-opened video: work end does nothing")
+    closed, opened_links = [], []
+    real = cs.window_alive, cs.close_window, cs.open_session, cs.bring_forward
+    cs.window_alive = lambda h: True
+    cs.close_window = closed.append
+    cs.open_session = lambda link: opened_links.append(link) or True
+    cs.bring_forward = lambda *a, **k: None
+    try:
+        app._video_hwnds = [111, 222]
+        done = type("X", (), {"link": "claude://x/session/b", "cwd": ""})()
+        check(app.on_work_end(done, True) is True and closed == [111, 222]
+              and opened_links == ["claude://x/session/b"],
+              "video playing: closes every video window and jumps to the finished session")
+        app._video_opening = True
+        check(app._close_videos() and app._video_cancel, "finishing while windows are still opening closes them once found")
+    finally:
+        cs.window_alive, cs.close_window, cs.open_session, cs.bring_forward = real
+
+    # 只有前景是 Claude／編輯器／終端機時才自動開：背景排程自己開始做事不跳出來
+    launched = []
+    real2 = cs.claude_in_front, cs.open_video_windows
+    cs.open_video_windows = lambda urls, done: launched.append(list(urls))
+    app.auto_videos = lambda: ["https://www.youtube.com/shorts"]
+    app.pet = type("P", (), {"say": lambda *a, **k: None})()
+    try:
+        app._video_hwnds, app._video_opening = [], False
+        cs.claude_in_front = lambda: False
+        app.auto_open_videos()
+        check(launched == [], "something else in front (background task started): no video")
+        cs.claude_in_front = lambda: True
+        app.auto_open_videos()
+        check(launched == [["https://www.youtube.com/shorts"]], "Claude in front (you just sent a message): video opens")
+        # 勾選的當下就開一次讓你先登入；取消勾選不開
+        launched.clear()
+        del app.auto_videos  # 用真的（讀上面那份假的設定）
+        saved_state["auto_videos"] = []
+        app.toggle_auto_video("https://www.instagram.com/reels/")
+        check(launched == [["https://www.instagram.com/reels/"]], "ticking a site opens it right away so you can sign in first")
+        app.toggle_auto_video("https://www.instagram.com/reels/")
+        check(len(launched) == 1 and saved_state["auto_videos"] == [], "unticking doesn't open anything")
+    finally:
+        cs.claude_in_front, cs.open_video_windows = real2
+    check(cs.foreground_exe() == "" or cs.foreground_exe().endswith(".exe"), "foreground_exe returns an exe name")
+
+    # 程式重開後還關得掉：開的影片視窗記在設定檔，重開時讀回來；視窗編號被別的程式拿去用就不關
+    real3 = cs.window_alive, cs.window_pid, cs.close_window
+    closed = []
+    cs.window_alive = lambda h: True
+    cs.window_pid = lambda h: {111: 50, 222: 60}.get(h, 0)
+    cs.close_window = closed.append
+    try:
+        app._set_videos([111, 222])
+        check(saved_state.get("video_windows") == [[111, 50], [222, 60]], "opened video windows are saved with their process id")
+        app2 = widget.App.__new__(widget.App)
+        app2._video_hwnds, app2._video_pids, app2._video_opening, app2._video_cancel = [], {}, False, False
+        cs.window_pid = lambda h: {111: 50, 222: 99}.get(h, 0)  # 222 被別的程式重複使用了
+        app2._load_videos()
+        check(app2._video_hwnds == [111], "after a restart: only windows still owned by the same process are taken over")
+        check(app2._close_videos() and closed == [111] and saved_state.get("video_windows") == [],
+              "after a restart: work ending still closes the video, and the record is cleared")
+    finally:
+        cs.window_alive, cs.window_pid, cs.close_window = real3
+        widget.save_state, widget.load_state = real_save, real_load
+
 print(f"\n{'all passed' if not failed else f'{failed} failed'}")
 sys.exit(1 if failed else 0)
