@@ -2266,25 +2266,20 @@ class App:
 
     # ── 等 Claude 的時候看短影片 ──
     def video_items(self) -> list:
-        """「看短影片」子選單：常見的影音網站，加上你自己加的（存在設定檔裡）。"""
+        """「看短影片」子選單：主角是「自動打開」的勾選清單（直接在這層打勾，可複選、點了不關）；
+        手動打開比較少用，收進「現在手動打開」子選單，免得看起來像自動開的設定。"""
         mine = [tuple(x) for x in load_state().get("video_links", []) if isinstance(x, list) and len(x) == 2]
         auto = self.auto_videos()
-
-        def picks():  # 函式：每勾一個，選單重新產生，勾勾馬上更新、選單不關
-            now = self.auto_videos()
-            out = [{"label": name, "checked": url in now, "keep": True,
-                    "command": lambda u=url: self.toggle_auto_video(u)} for name, url in list(VIDEO_SITES) + mine]
-            if now:
-                out += ["-", {"label": t("videos.auto_none"), "keep": True, "command": self.clear_auto_videos}]
-            return out
-
-        count = (f" ({len(auto)})" if i18n.lang() == "en" else f"（{len(auto)}）") if auto else ""
-        items = [{"label": t("videos.auto") + count, "submenu": picks}, "-"]
-        items += [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in VIDEO_SITES]
+        items = [{"label": t("videos.auto"), "enabled": False}]  # 灰色小標題：下面這些是勾選自動開的
+        items += [{"label": name, "checked": url in auto, "keep": True,
+                   "command": lambda u=url: self.toggle_auto_video(u)} for name, url in list(VIDEO_SITES) + mine]
+        if auto:
+            items.append({"label": t("videos.auto_none"), "keep": True, "command": self.clear_auto_videos})
+        manual = [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in VIDEO_SITES]
         if mine:
-            items.append("-")
-            items += [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in mine]
-        items += ["-", {"label": t("videos.add"), "command": self.add_video_link}]
+            manual += ["-"] + [{"label": name, "command": lambda u=url: self.open_videos(u)} for name, url in mine]
+        items += ["-", {"label": t("videos.manual"), "submenu": manual},
+                  {"label": t("videos.add"), "command": self.add_video_link}]
         if mine:
             items.append({"label": t("videos.remove"), "submenu": [
                 {"label": name, "command": lambda n=name, u=url: self.remove_video_link(n, u)} for name, url in mine]})

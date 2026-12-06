@@ -57,7 +57,8 @@ STRINGS: dict[str, dict[str, str]] = {
     "pet.character.bear": {"zh": "小熊", "en": "Bear"},
     "pet.music": {"zh": "跳舞時播音樂", "en": "Play music while dancing"},
     "menu.videos": {"zh": "等 Claude 時看短影片", "en": "Watch videos while Claude works"},
-    "videos.auto": {"zh": "Claude 開始做事時自動打開（可複選）", "en": "Open automatically when Claude starts working (pick any)"},
+    "videos.auto": {"zh": "Claude 開始做事時自動打開（可複選）：", "en": "Open automatically when Claude starts working (pick any):"},
+    "videos.manual": {"zh": "現在手動打開", "en": "Open one now"},
     "videos.auto_none": {"zh": "全部取消", "en": "Clear all"},
     "videos.auto_on": {"zh": "好！之後 Claude 一開始做事，我就幫你打開：{names}。做完會自己關掉，切回做完的那個對話",
                        "en": "Got it! When Claude starts working I'll open: {names}. They close by themselves when it's done, and I'll jump to the finished session"},
@@ -300,9 +301,9 @@ STRINGS: dict[str, dict[str, str]] = {
             "• 最上面：顯示／隱藏、縮成橫條、立即重新整理、開啟 5 小時視窗（同卡片上的按鈕）\n"
             "• 桌面寵物：見下一節\n"
             "• 外觀與語言：圖示樣式、語言，以及「移回畫面內」（卡片跑到螢幕外找不到時用）\n"
-            "• 等 Claude 時看短影片：打開 YouTube Shorts、Instagram Reels 或 YouTube；"
-            "之後兩小時內 Claude 需要你，會發 Windows 通知叫你回來。"
-            "也可以在「Claude 開始做事時自動打開」勾選網站（可複選），Claude 一開始做事就各開一個視窗並排好，做完自己關掉並切回做完的那個對話。勾選時會先打開一次讓你登入\n"
+            "• 等 Claude 時看短影片：勾選網站（可複選），Claude 一開始做事就各開一個視窗並排好，"
+            "做完自己關掉並切回做完的那個對話。勾選時會先打開一次讓你登入。"
+            "「現在手動打開」可以自己開一個，之後兩小時內 Claude 需要你會發 Windows 通知\n"
             "• 進階設定：\n"
             "  – 重置後自動起算：視窗結束後自動開下一個（每次花不到 1%，預設關閉）\n"
             "  – 自動換發過期 token：token 過期時自己換新的，預設開啟"
@@ -357,10 +358,10 @@ STRINGS: dict[str, dict[str, str]] = {
             "• At the top: Show / hide, Shrink to bar, Refresh now, Start 5-hour window (same as the card buttons)\n"
             "• Desktop pet: see the next section\n"
             "• Look & language: icon style, language, and Move back on screen (if the card ended up off-screen)\n"
-            "• Watch videos while Claude works: opens YouTube Shorts, Instagram Reels or YouTube; for the next "
-            "two hours you get a Windows notification when Claude needs you. Tick sites under \"Open automatically\" "
-            "(any number) and they open side by side as soon as Claude starts working, then close themselves and jump to the finished session when it's done. "
-            "Ticking one opens it once so you can sign in first\n"
+            "• Watch videos while Claude works: tick sites (any number) and they open side by side as soon as Claude "
+            "starts working, then close themselves and jump to the finished session when it's done. Ticking one opens it "
+            "once so you can sign in first. Open one now opens one by hand; for two hours you get a Windows notification "
+            "when Claude needs you\n"
             "• Advanced:\n"
             "  – Auto-start after reset: start the next window automatically (under 1% each time, off by default)\n"
             "  – Refresh expired token: renew an expired token itself, on by default "

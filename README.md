@@ -81,11 +81,12 @@ A little creature that shows what Claude Code is up to, so you can look away whi
 - **Desktop pet** in the tray menu: character, color (each character remembers its own), and where it lives (on the mini bar, walking along the top of the taskbar, walking inside the taskbar, or anywhere).
 - **Your own character**: *Character → Custom character…* opens a folder. Make a subfolder with your images named after the states (`working.png`, `waiting.gif`, `done_1.png`, `done_2.png`, …); a single image is enough, animated GIFs play, and missing states fall back to `idle`. For smooth video-like animation, add a `pet.json` with `{"fps": 24}`. To make one from your own video clips and photos (background removed, music lined up), see [Custom pets](docs/custom-pets.md) and `tools/make_pet.py`.
 - **Music**: a custom character can come with a WAV that plays while it dances (`"music": {"file": "dance.wav", "states": ["done", "awake"]}` in `pet.json`); *Play music while dancing* turns it off.
-- **Watch something while you wait**: *Watch videos while Claude works* opens YouTube Shorts, Instagram Reels, TikTok, YouTube, Netflix, Disney+, Twitch, Bilibili or Facebook Reels, plus any site or app link you add (`spotify:` works too). For the next two hours, when Claude needs your permission, finishes, or hits an error, you get a Windows notification, even if the video is full screen.
-  - **Open automatically**: tick any number of them under *Open automatically when Claude starts working* (the menu stays open so you can tick several). As soon as Claude starts working, each one opens in its own window of your default browser, laid out side by side on the screen: two go left and right, three go one left and two stacked on the right, and so on. When that work finishes, the windows close by themselves and you're switched to the session that just finished (with several sessions running, the one that finished).
+- **Watch something while you wait**: in *Watch videos while Claude works*, tick the sites you want: YouTube Shorts, Instagram Reels, TikTok, YouTube, Netflix, Disney+, Twitch, Bilibili, Facebook Reels, or any site or app link you add (`spotify:` works too).
+  - **Opens and closes by itself**: tick any number of them (the menu stays open so you can tick several). As soon as Claude starts working, each one opens in its own window of your default browser, laid out side by side on the screen: two go left and right, three go one left and two stacked on the right, and so on. When that work finishes, the windows close by themselves and you're switched to the session that just finished (with several sessions running, the one that finished).
   - **Sign in first**: ticking a site opens it once right away, so you can sign in before Claude needs it; the sign-in is remembered. These windows share your browser's sign-ins, so sites you're already signed in to just work.
   - It only opens when Claude, VS Code or a terminal is in front at that moment, i.e. you just sent a message. Background tasks, `/loop` and side sessions starting on their own don't pop videos up while you're doing something else. The windows are remembered across restarts, so they still close if ClaudeQuota restarts mid-task.
   - App links like `spotify:` open but can't be closed for you.
+  - **Open one now** opens a site by hand in a normal tab. It isn't closed for you; for the next two hours, when Claude needs your permission, finishes, or hits an error, you get a Windows notification, even if the video is full screen.
 - **Waiting for permission** is a guess by default: a tool call that needs approval with no result for 20 seconds. Long-running commands can fool it. *Pet: detect permission prompts exactly* under **Advanced** adds a Claude Code `Notification` hook to `~/.claude/settings.json` that makes it exact; it asks first, keeps a backup, and removing it takes out only that one entry.
 
 ### Two settings that touch your quota or sign-in
@@ -172,11 +173,12 @@ Interface idea inspired by [GlassQuota](https://github.com/chen10191200-hue/Glas
 - 系統列選單的「**桌面寵物**」可以換角色、顏色（每個角色各記各的）和位置（坐在迷你橫條上、在工作列上方散步、在工作列裡散步、自由擺放）。
 - **自訂角色**：「角色 → 自訂角色…」會打開一個資料夾。開個子資料夾放你的圖，用狀態命名（`working.png`、`waiting.gif`、`done_1.png`、`done_2.png`…）。一張圖就能用，GIF 會動，缺的狀態會改用 `idle` 的圖。想要像影片一樣順，再放一個 `pet.json` 寫 `{"fps": 24}`。想用自己的影片和照片做（自動去背、音樂對齊），看 [自訂寵物](docs/custom-pets.md#自訂寵物) 和 `tools/make_pet.py`。
 - **音樂**：自訂角色可以附一個 WAV，跳舞時播放（在 `pet.json` 寫 `"music": {"file": "dance.wav", "states": ["done", "awake"]}`）；「跳舞時播音樂」可以關掉。
-- **等的時候看影片**：「等 Claude 時看短影片」可以打開 YouTube Shorts、Instagram Reels、TikTok、YouTube、Netflix、Disney+、Twitch、Bilibili、Facebook Reels，也能加你自己常用的網站或 app 連結（例如 `spotify:`）。之後兩小時內 Claude 需要你允許、做完或出錯，會發 Windows 通知叫你，影片全螢幕也看得到。
-  - **自動打開**：在「Claude 開始做事時自動打開」勾選網站，可以複選（點了選單不會關，一次勾好幾個）。Claude 一開始做事，就用你的預設瀏覽器各開一個獨立視窗，並自動排好不疊在一起：兩個一左一右、三個左一右二，以此類推。做完時自動關掉，並切到剛做完的那個對話（同時有好幾個在跑也是切到做完的那個）。
+- **等的時候看影片**：在「等 Claude 時看短影片」勾選想看的網站：YouTube Shorts、Instagram Reels、TikTok、YouTube、Netflix、Disney+、Twitch、Bilibili、Facebook Reels，也能加你自己常用的網站或 app 連結（例如 `spotify:`）。
+  - **自己開、自己關**：可以複選（點了選單不會關，一次勾好幾個）。Claude 一開始做事，就用你的預設瀏覽器各開一個獨立視窗，並自動排好不疊在一起：兩個一左一右、三個左一右二，以此類推。做完時自動關掉，並切到剛做完的那個對話（同時有好幾個在跑也是切到做完的那個）。
   - **先登入**：勾選的當下會先打開一次，讓你趁現在登入，登入會記住。這些視窗跟你的瀏覽器共用登入，本來就登入的網站不用再登。
   - 只有當下前景是 Claude、VS Code 或終端機（也就是你剛送出訊息）才會開；背景排程、`/loop`、side session 自己開始做事時，不會在你做別的事時跳出來。開過的視窗會記下來，ClaudeQuota 中途重開也一樣關得掉。
   - `spotify:` 這類 app 連結會打開，但沒辦法幫你關。
+  - **現在手動打開**：用一般分頁手動開一個，不會自動關；之後兩小時內 Claude 需要你允許、做完或出錯，會發 Windows 通知叫你，影片全螢幕也看得到。
 - 「**在等你允許**」預設是用猜的：需要允許的工具送出 20 秒還沒結果就當作在等你，跑很久的指令會猜錯。「進階設定」裡可以裝 Claude Code 的 `Notification` hook 讓它變準：會先說明並詢問、改之前留備份，移除時只拿掉那一條。
 
 ### 兩個會動到額度或登入的設定
