@@ -2270,7 +2270,8 @@ class App:
         手動打開比較少用，收進「現在手動打開」子選單，免得看起來像自動開的設定。"""
         mine = [tuple(x) for x in load_state().get("video_links", []) if isinstance(x, list) and len(x) == 2]
         auto = self.auto_videos()
-        items = [{"label": t("videos.auto"), "enabled": False}]  # 灰色小標題：下面這些是勾選自動開的
+        # 小標題（下面這些是勾選自動開的）；滑過去浮出詳細說明
+        items = [{"label": t("videos.auto"), "heading": True, "enabled": False, "tip": t("videos.auto_tip")}]
         items += [{"label": name, "checked": url in auto, "keep": True,
                    "command": lambda u=url: self.toggle_auto_video(u)} for name, url in list(VIDEO_SITES) + mine]
         if auto:

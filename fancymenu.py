@@ -6,6 +6,7 @@
     {"label": "YouTube", "command": fn, "checked": True, "keep": True}  複選：點了選單不關
     {"label": "角色", "submenu": [...] 或 回傳清單的函式}          子選單
     {"label": "...", "enabled": False}                             灰掉
+    {"label": "...", "heading": True, "tip": "說明"}               小標題（主題色粗體），滑過去浮出說明卡
     "-"                                                            分隔線
 
 整張選單用 Pillow 畫成一張圖（圓角卡片、主題色邊框、最上面一塊名牌），跟寵物的對話框
@@ -16,6 +17,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import json
+import re
 import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFont, ImageTk
@@ -25,7 +27,9 @@ _CHROMA = (1, 2, 3)
 SS = 3                        # 先放大畫再縮小，圓角和字才平滑
 ROW, SEP_H, PAD, RADIUS, HEAD = 30, 9, 7, 12, 30
 LEFT, RIGHT = 34, 30          # 左邊放勾勾、右邊放子選單箭頭的空間
-SWITCH_MS = 260               # 游標離開有子選單的那列多久才換：斜斜移向子選單時不會被打斷
+TIP_MS = 300                  # 滑到有說明的項目上停多久才浮出說明卡
+NO_LINE_START = set("，。、；：！？）」』》〉,.;:!?)")  # 說明卡換行時不放在行首的標點
+SWITCH_MS = 260              # 游標離開有子選單的那列多久才換：斜斜移向子選單時不會被打斷
 
 # 主題：選單、確認對話框、寵物對話框泡泡共用同一組顏色
 THEMES = {
@@ -197,6 +201,8 @@ class FancyMenu:
         self.child: FancyMenu | None = None
         self.child_row: int | None = None
         self.source = None    # 子選單是函式時記著，複選後可以重新產生項目
+        self._tip = None      # 滑過有說明的項目時浮出的說明卡
+        self._tip_job = None
         self._armed = False   # 叫出選單的那一下放開之後，才開始認「點了外面」
         self.hot: int | None = None
         self._job = None
@@ -251,7 +257,10 @@ class FancyMenu:
             else:
                 rows.append((y, y + ROW * k))
                 y += ROW * k
-                widths.append(self.font.getlength(it["label"]) / SS + (LEFT + RIGHT) * k)
+                if it.get("heading"):
+                    widths.append(_font(round(12 * k * SS), True).getlength(it["label"]) / SS + (12 + RIGHT + 6) * k)
+                else:
+                    widths.append(self.font.getlength(it["label"]) / SS + (LEFT + RIGHT) * k)
         self.rows = rows
         self.w = round(max(widths) + PAD * 2 * k)
         self.h = round(y + PAD * k + (12 * k if self.t.get("mark") else 0))  # 右下角小字的位置
@@ -325,9 +334,18 @@ class FancyMenu:
                            width=max(1, round(k * s)))
                 continue
             enabled = it.get("enabled", True)
+            cy = (a + b) / 2 * s
+            if it.get("heading"):  # 小標題：主題色粗體；有說明的右邊畫個 i，滑過去會浮出說明
+                hf = _font(round(12 * k * s), True)
+                d.text(((PAD + 12) * k * s, cy), it["label"], font=hf, fill=T["accent"], anchor="lm")
+                if it.get("tip"):
+                    ix, r = (self.w - (PAD + RIGHT / 2) * k) * s, 6.5 * k * s
+                    d.ellipse((ix - r, cy - r, ix + r, cy + r), outline=T["accent"], width=max(1, round(1.4 * k * s)))
+                    d.text((ix, cy + 0.3 * k * s), "i", font=_font(round(10 * k * s), True), fill=T["accent"],
+                           anchor="mm")
+                continue
             if (i == self.hot or i == self.child_row) and enabled:
                 d.rounded_rectangle((PAD * k * s, a * s, (self.w - PAD * k) * s, b * s), 8 * k * s, fill=T["hover"])
-            cy = (a + b) / 2 * s
             color = T["text"] if enabled else T["faint"]
             d.text(((PAD + LEFT) * k * s, cy), it["label"], font=self.font, fill=color, anchor="lm")
             cx = (PAD + LEFT / 2) * k * s
@@ -375,9 +393,12 @@ class FancyMenu:
         self.hot = row
         self._paint()
         self._cancel()
+        self._hide_tip()
         if row is None or row == self.child_row:
             return
         it = self.items[row]
+        if it.get("tip"):
+            self._tip_job = self.root.after(TIP_MS, lambda r=row: self._show_tip(r))
         opens = it.get("submenu") and it.get("enabled", True)
         # 有子選單開著的時候不馬上換：游標可能正斜斜移向子選單，經過別列一下而已
         delay = SWITCH_MS if self.child else 140
@@ -392,7 +413,84 @@ class FancyMenu:
             self.parent.hot = self.parent.child_row
             self.parent._paint()
 
+    # ── 說明卡：滑到有 "tip" 的項目上，停一下就在選單旁邊浮出來 ──
+    def _show_tip(self, row):
+        self._tip_job = None
+        self._hide_tip()
+        T, k, s = self.t, self.k, SS
+        win = self._tip = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        try:
+            win.attributes("-transparentcolor", CHROMA)
+        except tk.TclError:
+            pass
+        # 跟選單同一套畫法：圓角卡片、主題色邊框。自己逐字換行——Tk 的換行遇到
+        # 「英文空格後面接一長串中文」會把整串中文丟到下一行，排出來很醜
+        font = _font(round(12.5 * k * s))
+        width = 330 * k * s
+        bullet_w = font.getlength("• ")
+        lines = []  # (縮排, 文字)
+        for para in self.items[row]["tip"].split("\n"):
+            if not para:
+                lines.append((0, ""))
+                continue
+            indent = bullet_w if para.startswith("• ") else 0
+            cur, first = "", True
+            # 英文整個單字一起斷、中文一個字一個字斷；中文標點不放在行首
+            for tok in re.findall(r"[A-Za-z0-9'’\-.,:;!?()/+%]+|\s+|.", para):
+                limit = width - (0 if first else indent)
+                if cur and font.getlength(cur + tok) > limit and tok not in NO_LINE_START:
+                    lines.append((0 if first else indent, cur.rstrip()))
+                    cur, first = tok.lstrip(), False
+                else:
+                    cur += tok
+            lines.append((0 if first else indent, cur))
+        lh = round(20 * k * s)
+        pad = 14 * k * s
+        widest = max([width * 0.6] + [indent + font.getlength(text) for indent, text in lines])  # 行尾標點可能超出一點
+        tw = round((widest + pad * 2) / s)
+        th = round((lh * len(lines) + pad * 2 - 4 * k * s) / s)
+        img = Image.new("RGB", (tw * s, th * s), _CHROMA)
+        d = ImageDraw.Draw(img)
+        ew = max(1, round(T["edge_w"] * k * s))
+        d.rounded_rectangle((ew / 2, ew / 2, tw * s - ew / 2 - 1, th * s - ew / 2 - 1), RADIUS * k * s,
+                            fill=T["bg"], outline=T["accent"], width=ew)
+        y = pad
+        for indent, text in lines:
+            d.text((pad + indent, y), text, font=font, fill=T["text"])
+            y += lh
+        img = img.resize((tw, th), Image.LANCZOS)
+        px = img.load()
+        for yy in range(th):
+            for xx in (*range(0, 6), *range(tw - 6, tw)):
+                if sum(abs(c - e) for c, e in zip(px[xx, yy], _CHROMA)) < 90:
+                    px[xx, yy] = _CHROMA
+        win._photo = ImageTk.PhotoImage(img)
+        tk.Label(win, image=win._photo, bd=0, bg=CHROMA).pack()
+        left, top, right, bottom = _work_area(self.root)
+        gap = round(6 * k)
+        x = self.x + self.w + gap
+        if x + tw > right:
+            x = self.x - tw - gap
+        a, _b = self.rows[row]
+        y = max(top, min(self.y + round(a) - round(4 * k), bottom - th))
+        win.geometry(f"+{max(left, x)}+{y}")
+        _make_tool_window(win)
+
+    def _hide_tip(self):
+        if self._tip_job:
+            self.root.after_cancel(self._tip_job)
+            self._tip_job = None
+        if self._tip is not None:
+            try:
+                self._tip.destroy()
+            except tk.TclError:
+                pass
+            self._tip = None
+
     def _leave(self, _e):
+        self._hide_tip()
         if self.child is None and self.hot is not None:
             self.hot = None
             self._paint()
@@ -488,6 +586,7 @@ class FancyMenu:
 
     def close(self):
         self._cancel()
+        self._hide_tip()
         if self.child:
             self.child.close()
             self.child = None

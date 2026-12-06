@@ -58,6 +58,16 @@ STRINGS: dict[str, dict[str, str]] = {
     "pet.music": {"zh": "跳舞時播音樂", "en": "Play music while dancing"},
     "menu.videos": {"zh": "等 Claude 時看短影片", "en": "Watch videos while Claude works"},
     "videos.auto": {"zh": "Claude 開始做事時自動打開（可複選）：", "en": "Open automatically when Claude starts working (pick any):"},
+    "videos.auto_tip": {
+        "zh": "• 你送出訊息、Claude 開始做事就打開\n"
+              "• 做完自動關掉，切回做完的那個對話\n"
+              "• 勾選時會打開瀏覽器，要登入的先登入\n"
+              "• 桌面寵物要開著",
+        "en": "• Opens when you send Claude a message\n"
+              "• Closes when done, back to that session\n"
+              "• Ticking opens the browser: sign in there first\n"
+              "• Needs the desktop pet shown",
+    },
     "videos.manual": {"zh": "現在手動打開", "en": "Open one now"},
     "videos.auto_none": {"zh": "全部取消", "en": "Clear all"},
     "videos.auto_on": {"zh": "好！之後 Claude 一開始做事，我就幫你打開：{names}。做完會自己關掉，切回做完的那個對話",
