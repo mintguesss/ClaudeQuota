@@ -2753,5 +2753,42 @@ class App:
         self.root.after(0, self.root.destroy)
 
 
+CRASH_LOG = os.path.join(DATA_DIR, "crash.log")
+
+
+def _start_crash_log():
+    """沒有主控台（pythonw、打包的 exe）時錯誤會直接消失。記到 crash.log，自己關掉時才查得到原因。"""
+    import faulthandler
+    import traceback
+
+    try:
+        if os.path.getsize(CRASH_LOG) > 512 * 1024:
+            os.replace(CRASH_LOG, CRASH_LOG + ".old")
+    except OSError:
+        pass
+    try:
+        f = open(CRASH_LOG, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        return None
+    f.write(f"\n=== 啟動 {datetime.now():%Y-%m-%d %H:%M:%S} pid {os.getpid()} ===\n")
+    faulthandler.enable(f)  # 原生程式崩潰（例如 COM、Tcl）也留下各執行緒的位置
+    if sys.stderr is None:  # pythonw：Tk 回呼和執行緒的錯誤原本都寫到 stderr，也就是沒地方
+        sys.stderr = f
+
+    def log_exc(kind, exc_type, exc, tb):
+        f.write(f"--- {kind} {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        f.write("".join(traceback.format_exception(exc_type, exc, tb)))
+
+    sys.excepthook = lambda *a: log_exc("未處理的錯誤", *a)
+    threading.excepthook = lambda a: log_exc(f"執行緒 {a.thread.name if a.thread else '?'}",
+                                             a.exc_type, a.exc_value, a.exc_traceback)
+    return f
+
+
 if __name__ == "__main__":
-    App().run()
+    _log = _start_crash_log()
+    try:
+        App().run()
+    finally:
+        if _log:
+            _log.write(f"=== 結束 {datetime.now():%Y-%m-%d %H:%M:%S} ===\n")

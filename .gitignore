@@ -14,3 +14,4 @@ dist/
 *.spec
 claudequota_pet_hook.*
 pets/
+crash.log*
