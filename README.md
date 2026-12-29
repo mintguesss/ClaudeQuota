@@ -23,6 +23,7 @@ A small Windows tray app for Claude Pro / Max users. It shows the official usage
 - **Put them anywhere**: drag the card and the mini bar wherever you like. Each remembers its own spot and reopens there next time
 - Stays put through Win+D and virtual desktop switches, and **gets out of the way of full-screen games and videos**
 - **Official numbers only**: read from Anthropic's usage endpoint about every 2 minutes, falling back to the Claude desktop app's local cache. If neither is available it says so instead of guessing
+- **Sign in without a terminal**: when your Claude sign-in expires, one click on the card opens the browser to renew it, and you're reminded 24 hours ahead ([more below](#when-your-sign-in-expires))
 - English and Chinese interface, following your Windows language (switchable in the tray menu)
 - **Themed menus**: the right-click menus, dialogs and the pet's speech bubble share one look, in four themes (game paper, night, sakura, mint), or your own ([custom themes](docs/custom-pets.md#custom-themes))
 
@@ -34,7 +35,7 @@ Grab **`ClaudeQuota.exe`** from the [latest release](https://github.com/mintgues
 - It is not code-signed, so Windows SmartScreen may warn on first run: **More info → Run anyway**.
 - To start with Windows: press `Win + R`, type `shell:startup`, and put a shortcut to `ClaudeQuota.exe` in that folder.
 
-**Requirements:** Windows 10 or 11, and [Claude Code](https://claude.com/claude-code) signed in at least once (that is where the usage token comes from). The Claude desktop app is optional and acts as a fallback.
+**Requirements:** Windows 10 or 11, and [Claude Code](https://claude.com/claude-code) (its sign-in is where the usage token comes from; if you haven't signed in yet, you can do it from ClaudeQuota). The Claude desktop app is optional and acts as a fallback.
 
 The numbers are for the account Claude Code is signed in to (the CLI and the VS Code extension share it). If the desktop app is signed in to a different account, ClaudeQuota still shows Claude Code's.
 
@@ -89,6 +90,12 @@ A little creature that shows what Claude Code is up to, so you can look away whi
   - **Open one now** opens a site by hand in a normal tab. It isn't closed for you; for the next two hours, when Claude needs your permission, finishes, or hits an error, you get a Windows notification, even if the video is full screen.
 - **Waiting for permission** is a guess by default: a tool call that needs approval with no result for 20 seconds. Long-running commands can fool it. *Pet: detect permission prompts exactly* under **Advanced** adds a Claude Code `Notification` hook to `~/.claude/settings.json` that makes it exact; it asks first, keeps a backup, and removing it takes out only that one entry.
 
+### When your sign-in expires
+
+Claude Code sign-ins have a time limit, and using Claude Code doesn't extend it. Once yours expires, press **Click to sign in** on the card, or **Sign in to Claude** in the tray menu. Your browser opens for you to sign in, no terminal needed, and the numbers come back by themselves afterwards.
+
+You get one reminder 24 hours before the end, and the tray menu shows the end date. Both need a recent Claude Code that can report the date; the one bundled with the desktop app can. Signing in is handled by the official `claude auth login`; ClaudeQuota never sees your password.
+
 ### Two settings that touch your quota or sign-in
 
 | Setting | Default | What it does | Cost |
@@ -104,6 +111,7 @@ The app explains auto-start and asks before turning it on.
 - **Claude desktop app:** reads its locally cached usage history.
 - **Network:** only Anthropic's endpoints, for the usage request and the token refresh. No accounts, conversations, tokens or usage data are sent anywhere else. No telemetry.
 - **Settings** are stored in `%APPDATA%\ClaudeQuota` (exe) or next to `widget.py` (source).
+- **Error log:** `crash.log` in the same folder records starts, exits, errors and usage-reading problems, so there's something to look at if the app closes by itself. It stays on your computer; attach it if you report a bug.
 
 ## Disclaimer
 
@@ -135,6 +143,7 @@ Interface idea inspired by [GlassQuota](https://github.com/chen10191200-hue/Glas
 - **位置隨你放**：卡片和橫條都能拖到任何地方，各自記住位置，下次開啟會出現在同一個地方
 - 不受「顯示桌面」（Win+D）或切換虛擬桌面影響；全螢幕的遊戲或影片會自動讓開，結束後自己回來
 - **只用官方數字**：約每 2 分鐘向 Anthropic 用量端點取得，取不到時改讀 Claude 桌面版的本機快取；兩者都沒有就明說讀不到，不做推估
+- **直接登入，不用開終端機**：Claude 登入到期時，按卡片上的按鈕就會打開瀏覽器登入；到期前 24 小時會先提醒（[詳細說明](#登入到期)）
 - 中英文介面，跟隨 Windows 語言（可在系統列選單切換）
 - **主題**：右鍵選單、確認視窗和寵物對話框同一套外觀，有遊戲紙、夜晚、櫻花、薄荷四種，也能自己做（[自訂主題](docs/custom-pets.md#自訂主題)）
 
@@ -146,7 +155,7 @@ Interface idea inspired by [GlassQuota](https://github.com/chen10191200-hue/Glas
 - 沒有程式碼簽章，第一次執行時 SmartScreen 可能會擋：按「**其他資訊 → 仍要執行**」。
 - 開機自動啟動：按 `Win + R`，輸入 `shell:startup`，把 `ClaudeQuota.exe` 的捷徑放進去。
 
-**需求：** Windows 10 或 11，以及至少登入過一次的 [Claude Code](https://claude.com/claude-code)（用量 token 從它來）。Claude 桌面版為選用，作為備援資料來源。
+**需求：** Windows 10 或 11，以及 [Claude Code](https://claude.com/claude-code)（用量 token 從它的登入來；還沒登入的話，可以直接在 ClaudeQuota 裡登入）。Claude 桌面版為選用，作為備援資料來源。
 
 顯示的是 Claude Code 登入的帳號（CLI 和 VS Code 擴充功能共用同一個）。桌面版登入別的帳號時，仍以 Claude Code 的為準。
 
@@ -183,7 +192,7 @@ Interface idea inspired by [GlassQuota](https://github.com/chen10191200-hue/Glas
 
 ### 登入到期
 
-Claude Code 的登入有期限，一直在用也不會延長。到期後按卡片上的「**按這裡登入**」，或系統列選單的「**登入 Claude**」，會打開瀏覽器讓你登入，不用開終端機；完成後用量會自己回來。到期前 24 小時會先提醒一次（需要較新的 Claude Code 才查得到到期日，桌面版自帶的就可以）。登入由官方的 `claude auth login` 處理，ClaudeQuota 不經手密碼。
+Claude Code 的登入有期限，一直在用也不會延長。到期後按卡片上的「**按這裡登入**」，或系統列選單的「**登入 Claude**」，會打開瀏覽器讓你登入，不用開終端機；完成後用量會自己回來。到期前 24 小時會先提醒一次，系統列選單也會顯示到期日（需要較新的 Claude Code 才查得到，桌面版自帶的就可以）。登入由官方的 `claude auth login` 處理，ClaudeQuota 不經手密碼。
 
 ### 兩個會動到額度或登入的設定
 
@@ -200,6 +209,7 @@ Claude Code 的登入有期限，一直在用也不會延長。到期後按卡�
 - **Claude 桌面版**：讀取其本機快取的用量紀錄。
 - **網路**：只連 Anthropic 官方端點（查詢用量，以及 token 換發）。不上傳帳號、對話、token 或用量資料，沒有遙測。
 - **設定檔**存在 `%APPDATA%\ClaudeQuota`（exe）或 `widget.py` 旁邊（原始碼）。
+- **錯誤紀錄**：同一個資料夾的 `crash.log` 會記下啟動、結束、錯誤和讀不到用量的原因，程式自己關掉時才查得到為什麼。只存在你的電腦，回報問題時可以附上。
 
 ### 說明
 
