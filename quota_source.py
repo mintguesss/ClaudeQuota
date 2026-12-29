@@ -158,6 +158,7 @@ ALLOW_REFRESH = True
 
 _refresh_lock = threading.Lock()
 _refresh_muted_until = 0.0
+_dead_refresh = ""  # 伺服器說已經過期的 refresh token；憑證檔換成別的（重新登入）才再試
 
 
 def _read_oauth() -> tuple[Optional[dict], dict]:
@@ -191,7 +192,7 @@ def _refresh_token() -> Optional[str]:
     用量就永遠抓不到。換到的新 token（含輪替後的 refresh token）寫回同一個檔案，
     Claude Code 下次啟動直接沿用，不會被弄壞登入狀態。
     """
-    global _refresh_muted_until, _api_last_error
+    global _refresh_muted_until, _api_last_error, _dead_refresh
     with _refresh_lock:
         # 拿到鎖後重讀一次：可能 Claude Code 或另一條執行緒剛換過了
         data, oauth = _read_oauth()
@@ -201,7 +202,8 @@ def _refresh_token() -> Optional[str]:
         if time.time() < _refresh_muted_until:
             return None
         refresh = oauth.get("refreshToken")
-        if not isinstance(refresh, str) or not refresh:
+        if not isinstance(refresh, str) or not refresh:  # Claude Code 發現登入到期時會把 token 清空
+            _api_last_error = t("api.login_expired")
             return None
         rexp = oauth.get("refreshTokenExpiresAt")
         if isinstance(rexp, (int, float)) and time.time() * 1000 > rexp:
@@ -217,11 +219,27 @@ def _refresh_token() -> Optional[str]:
             TOKEN_URL, data=json.dumps(body).encode(), method="POST",
             headers={"Content-Type": "application/json", "User-Agent": "ClaudeQuota/1.0"},
         )
+        if refresh == _dead_refresh:  # 這個 refresh token 已經被拒絕過，等重新登入換成新的
+            _api_last_error = t("api.login_expired")
+            return None
         try:
             with urllib.request.urlopen(req, timeout=API_TIMEOUT) as r:
                 resp = json.loads(r.read().decode("utf-8", "ignore"))
             access = resp["access_token"]
             expires_in = float(resp["expires_in"])
+        except urllib.error.HTTPError as e:
+            try:
+                detail = e.read().decode("utf-8", "ignore")
+            except Exception:
+                detail = ""
+            if e.code in (400, 401) and "invalid_grant" in detail:
+                # refresh token 本身過期或被撤銷：只能重新登入，不要再拿同一個去試
+                _dead_refresh = refresh
+                _api_last_error = t("api.login_expired")
+            else:
+                _api_last_error = t("api.refresh_failed", e=f"HTTPError: {e}")
+            _refresh_muted_until = time.time() + REFRESH_RETRY
+            return None
         except Exception as e:
             _api_last_error = t("api.refresh_failed", e=f"{type(e).__name__}: {e}")
             _refresh_muted_until = time.time() + REFRESH_RETRY
@@ -380,6 +398,13 @@ def seconds_until_allowed() -> float:
     with _api_lock:
         ts = _api_cache[0]
     return max(0.0, _api_muted_until - time.time(), ts + _interval - time.time())
+
+
+def reset_after_login() -> None:
+    """憑證換新了（重新登入）：之前因為舊憑證被拒而暫停的，馬上解除。"""
+    global _api_muted_until, _refresh_muted_until, _api_last_error, _dead_refresh
+    _api_muted_until = _refresh_muted_until = 0.0
+    _api_last_error = _dead_refresh = ""
 
 
 def api_status() -> str:

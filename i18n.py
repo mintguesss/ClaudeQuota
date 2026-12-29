@@ -340,6 +340,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "• 桌面版快取：查不到時改讀 Claude 桌面版存的紀錄，最多落後 5 分鐘\n"
             "• 資料已過期：快取太舊（超過 30 分鐘），數字可能不準\n\n"
             "■ 常見狀況\n"
+            "• 需要重新登入：登入有期限，按卡片上的「按這裡登入」，或系統列選單的「登入 Claude」\n"
             "• 讀不到額度資料：打開 Claude Code 登入一次，或開啟 Claude 桌面版\n"
             "• 限流中，N 秒後才能再問：正常現象，等它倒數完會自己更新\n"
             "• 全螢幕遊戲或影片時卡片不見：會自動讓開，結束後自己回來\n\n"
@@ -402,6 +403,7 @@ STRINGS: dict[str, dict[str, str]] = {
             "• Desktop cache: the Claude desktop app's saved data, up to 5 minutes old\n"
             "• data is stale: the cache is over 30 minutes old and may be wrong\n\n"
             "■ Common situations\n"
+            "• Sign in again: sign-ins expire; click the card, or use Sign in to Claude in the tray menu\n"
             "• No usage data: sign in to Claude Code once, or open the Claude desktop app\n"
             "• Rate-limited, next check in Ns: normal; it updates by itself when the countdown ends\n"
             "• Card disappears during a full-screen game or video: it steps aside and comes back afterwards\n\n"
@@ -411,9 +413,29 @@ STRINGS: dict[str, dict[str, str]] = {
         ),
     },
 
+    # ── 登入（claude_login） ──
+    "login.title": {"zh": "需要重新登入 Claude", "en": "Sign in to Claude again"},
+    "login.button": {"zh": "按這裡登入", "en": "Click to sign in"},
+    "login.why": {"zh": "登入有期限，到期就讀不到用量", "en": "Sign-ins expire; usage can't be read without one"},
+    "login.foot": {"zh": "登入已到期 · 按這裡重新登入", "en": "Sign-in expired · click to sign in again"},
+    "login.soon": {"zh": "登入{left}後到期 · 按這裡先登入", "en": "Sign-in ends in {left} · click to renew"},
+    "login.mini": {"zh": "登入已到期，點開來重新登入", "en": "Sign-in expired, click to fix"},
+    "login.hours": {"zh": " {n} 小時", "en": "{n}h"},
+    "login.minutes": {"zh": " {n} 分鐘", "en": "{n} min"},
+    "login.notify_expired": {"zh": "Claude 登入已到期，用量讀不到了。點系統列圖示 → 登入 Claude。",
+                             "en": "Your Claude sign-in expired, so usage can't be read. Tray icon → Sign in to Claude."},
+    "login.notify_soon": {"zh": "Claude 登入{left}後到期。有空時點系統列圖示 → 登入 Claude，就不會中斷。",
+                          "en": "Your Claude sign-in ends in {left}. Tray icon → Sign in to Claude to avoid a gap."},
+    "login.opened": {"zh": "已打開瀏覽器，請在裡面完成登入", "en": "Finish signing in in your browser"},
+    "login.ok": {"zh": "登入完成，正在更新用量", "en": "Signed in, updating usage"},
+    "login.no_cli": {"zh": "找不到 Claude Code，請先安裝", "en": "Claude Code not found, install it first"},
+    "login.timeout": {"zh": "等太久沒完成登入，要的話再按一次", "en": "Sign-in timed out, click to try again"},
+    "login.failed": {"zh": "登入沒有完成，請再按一次", "en": "Sign-in didn't finish, please try again"},
+    "menu.login": {"zh": "登入 Claude", "en": "Sign in to Claude"},
+    "menu.login_days": {"zh": "登入 Claude（{date} 到期）", "en": "Sign in to Claude (ends {date})"},
+
     # ── API 狀態（quota_source） ──
-    "api.login_expired": {"zh": "登入已過期，請重新執行 claude 登入",
-                          "en": "Login expired, sign in to claude again"},
+    "api.login_expired": {"zh": "Claude 登入已到期，請重新登入", "en": "Claude sign-in expired, please sign in again"},
     "api.refresh_failed": {"zh": "token 換發失敗：{e}", "en": "token refresh failed: {e}"},
     "api.write_failed": {"zh": "新 token 寫回失敗：{e}", "en": "could not save new token: {e}"},
     "api.paused": {"zh": "{why}（暫停 {min} 分鐘）", "en": "{why} (paused {min} min)"},

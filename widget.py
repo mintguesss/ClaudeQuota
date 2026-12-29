@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import chat_state
+import claude_login
 import claude_state
 import fancymenu
 import i18n
@@ -48,6 +49,19 @@ STATE_FILE = os.path.join(DATA_DIR, "widget_state.json")
 # 才重繪。真正的資料源頭是桌面版每 5 分鐘寫一次檔，所以再短也不會更即時，
 # 縮短只是讓倒數與過期提示跟得上。
 REFRESH_SEC = 10
+API_STUCK_SEC = 120  # 一次 API 嘗試超過這麼久還沒結束，就當那條執行緒卡死了
+
+
+def diag(msg: str):
+    """寫一行到 crash.log（有開的話）。用來事後查「怎麼又不更新」。"""
+    if _diag_file is not None:
+        try:
+            _diag_file.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+        except Exception:
+            pass
+
+
+_diag_file = None
 
 # 沒有進行中的視窗時，自動打一次最小呼叫把它點著。冷卻時間要大於桌面版的
 # 5 分鐘取樣間隔，否則會在快取更新前重複觸發。
@@ -626,6 +640,19 @@ def poke_window() -> tuple[bool, str]:
     return True, t("poke.ok")
 
 
+def login_note() -> str | None:
+    """卡片頁尾要不要提登入的事：已到期、快到期，或沒事（None）。"""
+    if claude_login.needed():
+        return t("login.foot")
+    left = claude_login.seconds_left()
+    return t("login.soon", left=login_left(left)) if left is not None and left < claude_login.WARN_SEC else None
+
+
+def login_left(sec: float) -> str:
+    sec = max(60, sec)
+    return t("login.hours", n=int(sec // 3600)) if sec >= 3600 else t("login.minutes", n=int(sec // 60))
+
+
 # ──────────────────────────────── 系統列圖示 ────────────────────────────────
 
 # Windows 會把圖示縮到 16～28px（SM_CXSMICON，本機是 28），細節全部會糊掉，
@@ -945,8 +972,18 @@ class CardPainter(Painter):
         self._icon_button(self.W - 52, 24, "mini", ICON_MIN, hot, size=9)
         self._icon_button(self.W - 24, 24, "close", ICON_CLOSE, hot, size=9)
 
-        foot = ""
-        if q is None:
+        foot, login = "", login_note()
+        if q is None and claude_login.needed():
+            self._text((self.W / 2, 66), t("login.title"), self._f("zh", 14), TXT, anchor="mm")
+            self._text((self.W / 2, 88), t("login.why"), self._f("zh_l", 11), FAINT, anchor="mm")
+            cx, cy, w, h = self.W / 2, 122, 132, 32
+            self.d.rounded_rectangle([(cx - w / 2) * self.k, (cy - h / 2) * self.k,
+                                      (cx + w / 2) * self.k, (cy + h / 2) * self.k], radius=9 * self.k,
+                                     fill=TXT if hot == "login" else CLAUDE_ORANGE)
+            self._text((cx, cy), t("login.button"), self._f("zh", 12), BG, anchor="mm")
+            self.buttons.append(((cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), "login"))
+            foot, login = t("card.no_data_foot"), None
+        elif q is None:
             self._text((self.W / 2, 78), t("card.no_data"), self._f("zh", 14), TXT, anchor="mm")
             self._text((self.W / 2, 100), t("card.no_data_hint"),
                        self._f("zh_l", 11), FAINT, anchor="mm")
@@ -988,8 +1025,10 @@ class CardPainter(Painter):
 
         # 頁尾：平常講資料狀態，滑到按鈕上或剛做完動作時換成提示
         hint = note or (t(f"hint.{hot}") if hot in ("close", "mini", "refresh", "poke") else None)
-        self._text((self.PAD, self.H - 17), hint or foot, self._f("zh_l", 11),
-                   SUB if hint else FAINT)
+        if login and not hint:  # 登入到期或快到期：整條頁尾變成按鈕
+            self.buttons.append(((0, self.FOOT_TOP, self.W, self.H), "login"))
+        self._text((self.PAD, self.H - 17), hint or login or foot, self._f("zh_l", 11),
+                   SUB if hint or (login and hot == "login") else WARN_RED if login else FAINT)
         return self._finish()
 
 
@@ -1023,7 +1062,8 @@ class MiniPainter(Painter):
         self._claude_mark(16, cy, 9)
 
         if q is None:
-            self._text((32, cy), t("card.no_data"), self._f("zh_l", 11), FAINT, anchor="lm")
+            self._text((32, cy), t("login.mini" if claude_login.needed() else "card.no_data"),
+                       self._f("zh_l", 11), FAINT, anchor="lm")
             return self._finish()
 
         self._slot(31, "5h", q.percent_used,
@@ -1262,7 +1302,7 @@ class FloatWindow:
             age = None if secs is None else int(secs)
         # 語言也要算進去：橫條沒有每秒變的東西，少了它切換語言後會一直停在舊語言
         return (
-            i18n.lang(), self._hot, self._note, age,
+            i18n.lang(), self._hot, self._note, age, claude_login.needed(), login_note(),
             None if q is None else (q.percent_used, q.week_used, q.resets_exact,
                                     q.stale, q.live, left, wleft, self._pace_sig(q)),
         )
@@ -1286,7 +1326,8 @@ class QuotaWindow(FloatWindow):
     STATE = ""       # 沿用既有的 x / y 鍵，舊設定不會失效
     SHOWS_AGE = True  # 頁尾有「N 秒前更新」，要每秒重畫
 
-    def __init__(self, root, dpi, on_refresh, on_poke, on_minimize):
+    def __init__(self, root, dpi, on_refresh, on_poke, on_minimize, on_login):
+        self.on_login = on_login
         self.on_refresh = on_refresh
         self.on_poke = on_poke
         self.on_minimize = on_minimize
@@ -1299,6 +1340,8 @@ class QuotaWindow(FloatWindow):
             self.on_refresh()
         elif hit == "poke":
             self.on_poke()
+        elif hit == "login":
+            self.on_login()
         elif hit == "mini":
             self.on_minimize()
         elif hit == "close":
@@ -2101,7 +2144,7 @@ class App:
         self.root = tk.Tk()
         self.root.withdraw()
         self.window = QuotaWindow(self.root, self.dpi, self.request_refresh,
-                                  self.request_poke, self.minimize)
+                                  self.request_poke, self.minimize, self.request_login)
         self.mini = MiniWindow(self.root, self.dpi, self.expand)
         self.pet = PetWindow(self.root, self.dpi, self.mini)
         self.pet.on_alert = self._alert
@@ -2123,7 +2166,13 @@ class App:
         self._tick: str | None = None    # 目前排定的更新排程
         self._ticker: str | None = None  # 每秒跳動的「N 秒前」計時器
         self._api_busy = False
+        self._api_busy_since = 0.0
+        self._api_gen = 0     # 每開一條 API 執行緒就 +1；卡死被放棄的舊執行緒結束時不能動到新的
+        self._api_err = None  # 上次寫進 crash.log 的 API 狀態
         self._api_next = 0.0  # 下次可以打 API 的時間
+        self._login_was = None   # 上一趟需不需要重新登入，用來分辨「剛到期」
+        self._login_warned = None  # 已經提醒過的到期時間，同一次登入只提醒一次
+        self._cred_seen = claude_login._mtime()
         self._desk: bytes | None = None  # 上一趟看到的虛擬桌面 GUID
         self._hook = None  # 殼層事件 hook，要留著參照不然會被回收
 
@@ -2187,8 +2236,15 @@ class App:
     def _pull_api(self, force: bool = False):
         """在背景執行緒更新 API 快取。網路呼叫絕不能跑在 Tk 主執行緒上，否則畫面會卡住。"""
         if self._api_busy:
-            return
+            stuck = time.time() - self._api_busy_since
+            if stuck < API_STUCK_SEC:
+                return
+            # 網路呼叫一直沒回來（例如睡眠醒來後連線卡住）。不放掉的話之後永遠不會再更新
+            diag(f"API 執行緒 {stuck:.0f} 秒沒結束，放棄它、重開一條")
         self._api_busy = True
+        self._api_busy_since = time.time()
+        self._api_gen += 1
+        gen = self._api_gen
 
         # 先把下一次排遠一點：萬一這條執行緒卡在逾時上，也不會每 10 秒又疊一條
         self._api_next = time.time() + 60
@@ -2197,8 +2253,9 @@ class App:
             try:
                 quota_source.refresh_api(force=force)
             finally:
-                self._api_busy = False
-                self.root.after(0, self._after_pull)
+                if gen == self._api_gen:
+                    self._api_busy = False
+                    self.root.after(0, self._after_pull)
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2214,7 +2271,54 @@ class App:
         很快再試一次，而不是空等一個間隔。
         """
         self._api_next = time.time() + max(quota_source.seconds_until_allowed(), 20.0)
+        err = quota_source._api_last_error
+        if err != self._api_err:  # 只記變化：出錯、換了錯誤、恢復正常
+            diag(f"API：{err or '正常'}")
+            self._api_err = err
         self.refresh()
+
+    # ── 登入 Claude ──
+    def request_login(self):
+        """用瀏覽器登入，不用開終端機。"""
+        self.window.note(t("login.opened"), clear_after=60000)
+
+        def work():
+            result = claude_login.login()
+            if result != "replaced":  # 又按了一次：由新的那次回報
+                self.root.after(0, lambda: done(result))
+
+        def done(result):
+            diag(f"登入：{result}")
+            self.window.note(t(f"login.{result}"), clear_after=8000)
+            self._check_login()
+            self.refresh(force=True)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _check_login(self):
+        """每次更新畫面看一眼：剛登入好就馬上重抓；剛到期或快到期就通知一次。"""
+        stamp = claude_login._mtime()
+        need = claude_login.needed()
+        if stamp != self._cred_seen:
+            self._cred_seen = stamp
+            # 在別的地方（終端機）登入的也算。平常換發 token 也會改到檔案，那時沒有暫停就不用動
+            if not need and (self._login_was or quota_source.seconds_until_allowed() > quota_source.API_INTERVAL_MAX):
+                quota_source.reset_after_login()
+                self._api_next = 0.0
+        text = None
+        if need and self._login_was is False:
+            text = t("login.notify_expired")
+        self._login_was = need
+        claude_login.update_expiry()
+        left = claude_login.seconds_left()
+        if left is not None and 0 < left < claude_login.WARN_SEC and self._login_warned != claude_login._expires:
+            self._login_warned = claude_login._expires
+            text = t("login.notify_soon", left=login_left(left))
+        if text and self.icon:
+            try:
+                self.icon.notify(text, "ClaudeQuota")
+            except Exception:
+                pass
 
     # ── 開啟 5 小時視窗 ──
     def set_tray_style(self, style: str):
@@ -2571,7 +2675,7 @@ class App:
             self._auto_tries = 0  # 視窗開起來了，下一次重置後可以再試
             self._auto_gave_up = False
             return
-        if not self.auto_poke or self._poking or q is None:
+        if not self.auto_poke or self._poking or q is None or claude_login.needed():
             return
         # 資料太舊就不知道視窗到底有沒有在跑（例如桌面版很久沒更新它的用量紀錄），不要亂戳
         if not q.live and q.age_min > AUTO_POKE_MAX_AGE_MIN:
@@ -2626,6 +2730,7 @@ class App:
         self._ticker = self.root.after(1000, tick)
 
     def refresh(self, *_, force: bool = False):
+        self._check_login()
         # 畫面每 REFRESH_SEC 重畫是為了倒數；網路照 quota_source 自己收斂出來的節奏
         if time.time() >= self._api_next:
             self._pull_api()  # 下次什麼時候再問由 _after_pull 決定
@@ -2673,6 +2778,13 @@ class App:
         save_state(theme=name)
         self.pet.say(t("theme.changed"), 3500)
 
+    @staticmethod
+    def _login_label() -> str:
+        if claude_login.seconds_left() is None:
+            return t("menu.login")
+        end = datetime.fromtimestamp(claude_login._expires)
+        return t("menu.login_days", date=f"{end.month}/{end.day} {end:%H:%M}")
+
     def tray_items(self) -> list:
         """系統列右鍵選單。每次打開都重新產生，勾勾和語言才會是最新的。
 
@@ -2691,6 +2803,7 @@ class App:
              "command": self.expand if self.minimized else self.minimize},
             {"label": t("menu.refresh"), "command": self.request_refresh},
             {"label": t("menu.poke"), "command": self.request_poke},
+            {"label": self._login_label(), "command": self.request_login},
             "-",
             {"label": t("menu.pet"), "submenu": lambda: self.pet.menu_items(tray=True)},
             {"label": t("menu.videos"), "submenu": self.video_items},
@@ -2748,6 +2861,7 @@ class App:
         self.root.mainloop()
 
     def quit(self, *_):
+        claude_login.cancel()
         if self.icon:
             self.icon.stop()
         self.root.after(0, self.root.destroy)
@@ -2757,6 +2871,7 @@ CRASH_LOG = os.path.join(DATA_DIR, "crash.log")
 
 
 def _start_crash_log():
+    global _diag_file
     """沒有主控台（pythonw、打包的 exe）時錯誤會直接消失。記到 crash.log，自己關掉時才查得到原因。"""
     import faulthandler
     import traceback
@@ -2771,6 +2886,7 @@ def _start_crash_log():
     except OSError:
         return None
     f.write(f"\n=== 啟動 {datetime.now():%Y-%m-%d %H:%M:%S} pid {os.getpid()} ===\n")
+    _diag_file = f
     faulthandler.enable(f)  # 原生程式崩潰（例如 COM、Tcl）也留下各執行緒的位置
     if sys.stderr is None:  # pythonw：Tk 回呼和執行緒的錯誤原本都寫到 stderr，也就是沒地方
         sys.stderr = f
